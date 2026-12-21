@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { describeActions, describeCriteria } from '../src/lib/describe';
 import { emptyForm, filterKey, formFromFilter, formToFilter } from '../src/lib/filterModel';
 import { exportXml, propsToImported, type Props } from '../src/lib/filterXml';
-import type { GmailFilter } from '../src/lib/gmail';
+import type { GmailFilter, GmailLabel } from '../src/lib/gmail';
+import { importFilters } from '../src/lib/importFilters';
 
 const labels: Record<string, string> = { Label_1: 'Receipts', Label_2: 'Lists/News' };
 const nameOf = (id: string) => labels[id];
@@ -55,6 +56,27 @@ assert.deepEqual(describeActions(sample.action, (id) => labels[id] ?? id), [
 {
   const xml = exportXml([{ criteria: { query: `"a & b" <x>'` }, action: { removeLabelIds: ['INBOX'] } }], nameOf);
   assert.ok(xml.includes("value='&quot;a &amp; b&quot; &lt;x&gt;&apos;'"));
+}
+
+// import into another account: label resolution, creation, duplicate skipping
+{
+  const created: GmailFilter[] = [];
+  const newLabels: string[] = [];
+  const target = {
+    createFilter: async (f: GmailFilter) => (created.push(f), { ...f, id: `n${created.length}` }),
+    createLabel: async (name: string): Promise<GmailLabel> => (newLabels.push(name), { id: `L_${name}`, name, type: 'user' }),
+  };
+  const existingLabels: GmailLabel[] = [{ id: 'X1', name: 'receipts', type: 'user' }];
+  const item = propsToImported([['from', 'a@b.com'], ['label', 'Receipts'], ['label', 'New/Sub'], ['shouldArchive', 'true']]);
+  const dupe = propsToImported([['from', 'old@b.com'], ['shouldStar', 'true']]);
+  const existing: GmailFilter[] = [{ id: 'e1', criteria: { from: 'old@b.com' }, action: { addLabelIds: ['STARRED'] } }];
+  const r = await importFilters(target, existingLabels, existing, [item, dupe, item]);
+  assert.equal(r.created, 1);
+  assert.equal(r.skipped, 2); // dupe of existing + second copy of item
+  assert.deepEqual(newLabels, ['New/Sub']);
+  assert.deepEqual(created[0].action.addLabelIds, ['X1', 'L_New/Sub']);
+  assert.deepEqual(item.filter.action.addLabelIds, undefined, 'input not mutated');
+  assert.equal(r.labels.length, 2);
 }
 
 console.log('All logic tests passed.');

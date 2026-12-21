@@ -1,8 +1,11 @@
+import type { Prefill } from './background';
 import {
-  currentAccount,
   extensionRedirectUrl,
-  forgetTokens,
+  forgetAllAccounts,
+  getActiveAccount,
   NotSignedInError,
+  setActiveAccount,
+  signedInAccounts,
   signIn,
   signOut,
 } from './lib/auth';
@@ -18,17 +21,9 @@ import {
   type FilterForm,
   type SizeUnit,
 } from './lib/filterModel';
-import { exportXml, parseXml } from './lib/filterXml';
-import {
-  createFilter,
-  createLabel,
-  deleteFilter,
-  listFilters,
-  listLabels,
-  replaceFilter,
-  type GmailFilter,
-  type GmailLabel,
-} from './lib/gmail';
+import { exportXml, filterToProps, parseXml, propsToImported, type ImportedFilter } from './lib/filterXml';
+import { gmailClient, type GmailFilter, type GmailLabel } from './lib/gmail';
+import { importFilters } from './lib/importFilters';
 import { getSettings, saveSettings, type ClientType, type Settings } from './lib/settings';
 
 const PREFILL_KEY = 'pendingPrefill';
@@ -73,7 +68,14 @@ function openExternal(url: string) {
 
 interface State {
   settings: Settings | null;
-  account: { email: string } | null;
+  /** Signed-in Google accounts. */
+  accounts: string[];
+  /** The account whose filters are shown. */
+  active: string | null;
+  /** Gmail addresses configured in Thunderbird (connection suggestions). */
+  thunderbirdEmails: string[];
+  /** Message-based prefill waiting for its account to be connected. */
+  pendingPrefill: Prefill | null;
   filters: GmailFilter[];
   labels: GmailLabel[];
   search: string;
@@ -85,7 +87,10 @@ interface State {
 
 const state: State = {
   settings: null,
-  account: null,
+  accounts: [],
+  active: null,
+  thunderbirdEmails: [],
+  pendingPrefill: null,
   filters: [],
   labels: [],
   search: '',
@@ -98,6 +103,10 @@ const state: State = {
 const userLabels = () =>
   state.labels.filter((l) => l.type === 'user').sort((a, b) => a.name.localeCompare(b.name));
 const labelName = (id: string) => state.labels.find((l) => l.id === id)?.name ?? id;
+const client = () => {
+  if (!state.active) throw new NotSignedInError();
+  return gmailClient(state.active);
+};
 
 async function run(busy: string, task: () => Promise<void>): Promise<void> {
   state.busy = busy;
@@ -107,7 +116,7 @@ async function run(busy: string, task: () => Promise<void>): Promise<void> {
   try {
     await task();
   } catch (e) {
-    if (e instanceof NotSignedInError) state.account = null;
+    if (e instanceof NotSignedInError) await refreshAccounts();
     state.error = e instanceof Error ? e.message : String(e);
   } finally {
     state.busy = '';
@@ -116,9 +125,54 @@ async function run(busy: string, task: () => Promise<void>): Promise<void> {
 }
 
 async function loadData(): Promise<void> {
-  const [filters, labels] = await Promise.all([listFilters(), listLabels()]);
+  const gmail = client();
+  const [filters, labels] = await Promise.all([gmail.listFilters(), gmail.listLabels()]);
+  if (gmail.account !== state.active) return; // switched meanwhile
   state.filters = filters;
   state.labels = labels;
+}
+
+async function refreshAccounts(): Promise<void> {
+  state.accounts = await signedInAccounts();
+  state.active = await getActiveAccount();
+  if (!state.active) {
+    state.filters = [];
+    state.labels = [];
+  }
+}
+
+/** Gmail/Googlemail addresses of Thunderbird accounts, offered as one-click sign-ins. */
+async function loadThunderbirdEmails(): Promise<void> {
+  try {
+    const accounts = await browser.accounts.list(false);
+    const emails = accounts.flatMap((a) => a.identities.map((i) => i.email.toLowerCase()));
+    state.thunderbirdEmails = [...new Set(emails)].filter((e) => /@(gmail|googlemail)\.com$/.test(e)).sort();
+  } catch {
+    state.thunderbirdEmails = [];
+  }
+}
+
+async function switchTo(account: string): Promise<void> {
+  await setActiveAccount(account);
+  state.active = account;
+  state.filters = [];
+  state.labels = [];
+  state.search = '';
+  render();
+  await loadData();
+}
+
+function connect(loginHint?: string): Promise<void> {
+  return run('Waiting for Google sign-in…', async () => {
+    const email = await signIn(loginHint);
+    state.accounts = await signedInAccounts();
+    if (loginHint && email !== loginHint.toLowerCase()) {
+      state.notice = `You signed in as ${email}, not ${loginHint}.`;
+    }
+    state.busy = `Loading filters for ${email}…`;
+    await switchTo(email);
+    await applyPrefill();
+  });
 }
 
 // ---------- views ----------
@@ -131,7 +185,7 @@ function render(): void {
     state.busy && h('div', { class: 'banner busy' }, state.busy),
   ];
   if (!state.settings || state.showSetup) app.replaceChildren(...banner.filter(Boolean) as Node[], setupView());
-  else if (!state.account) app.replaceChildren(...banner.filter(Boolean) as Node[], signInView());
+  else if (!state.active) app.replaceChildren(...banner.filter(Boolean) as Node[], signInView());
   else app.replaceChildren(headerView(), ...banner.filter(Boolean) as Node[], listView());
 }
 
@@ -177,8 +231,8 @@ function setupView(): HTMLElement {
     state.settings = { ...draft, clientId: draft.clientId.trim(), clientSecret: draft.clientSecret.trim() };
     await saveSettings(state.settings);
     if (changed) {
-      await forgetTokens();
-      state.account = null;
+      await forgetAllAccounts();
+      await refreshAccounts();
     }
     state.showSetup = false;
     state.error = '';
@@ -256,35 +310,62 @@ function setupView(): HTMLElement {
   );
 }
 
+function suggestionButtons(): HTMLElement[] {
+  return state.thunderbirdEmails
+    .filter((e) => !state.accounts.includes(e))
+    .map((e) => h('button', { class: 'primary', disabled: !!state.busy, onclick: () => connect(e) }, `Sign in as ${e}`));
+}
+
 function signInView(): HTMLElement {
+  const suggestions = suggestionButtons();
   return h(
     'section',
     { class: 'card center' },
     h('h1', {}, 'Gmail Filters'),
-    h('p', {}, 'Sign in with the Google account whose filters you want to manage.'),
+    h('p', {}, 'Sign in with each Google account whose filters you want to manage. You can add more accounts later.'),
+    suggestions.length > 0 && h('div', { class: 'stack' }, h('p', { class: 'hint' }, 'Gmail accounts in Thunderbird:'), suggestions),
     h(
       'div',
       { class: 'actions' },
       h('button', { onclick: () => { state.showSetup = true; render(); } }, 'Client settings'),
       h(
         'button',
-        {
-          class: 'primary',
-          disabled: !!state.busy,
-          onclick: () =>
-            run('Waiting for Google sign-in…', async () => {
-              const email = await signIn();
-              state.account = { email: email ?? '' };
-              state.busy = 'Loading filters…';
-              render();
-              await loadData();
-              await consumePrefill();
-            }),
-        },
-        'Sign in with Google',
+        { class: suggestions.length ? '' : 'primary', disabled: !!state.busy, onclick: () => connect() },
+        suggestions.length ? 'Another Google account…' : 'Sign in with Google',
       ),
     ),
   );
+}
+
+function addAccountDialog(): void {
+  const dialog = $<HTMLDialogElement>('confirm');
+  const choices = state.thunderbirdEmails.filter((e) => !state.accounts.includes(e));
+  dialog.addEventListener(
+    'close',
+    () => {
+      const v = dialog.returnValue;
+      if (v === 'other') void connect();
+      else if (v && v !== 'cancel') void connect(v);
+    },
+    { once: true },
+  );
+  dialog.replaceChildren(
+    h(
+      'form',
+      { method: 'dialog', class: 'form' },
+      h('h2', {}, 'Add a Google account'),
+      choices.length > 0 && h('p', { class: 'hint' }, 'Gmail accounts in Thunderbird that aren\u2019t connected yet:'),
+      h(
+        'div',
+        { class: 'stack' },
+        choices.map((e) => h('button', { value: e, class: 'primary' }, e)),
+        h('button', { value: 'other' }, choices.length ? 'Another Google account…' : 'Sign in with Google'),
+      ),
+      h('div', { class: 'actions' }, h('button', { value: 'cancel' }, 'Cancel')),
+    ),
+  );
+  dialog.returnValue = '';
+  dialog.showModal();
 }
 
 function headerView(): HTMLElement {
@@ -301,7 +382,25 @@ function headerView(): HTMLElement {
   return h(
     'header',
     { class: 'toolbar' },
-    h('div', { class: 'title' }, h('h1', {}, 'Gmail Filters'), h('span', { class: 'muted' }, state.account?.email ?? '')),
+    h(
+      'div',
+      { class: 'title' },
+      h('h1', {}, 'Gmail Filters'),
+      h(
+        'select',
+        {
+          title: 'Google account',
+          value: state.active ?? '',
+          disabled: !!state.busy,
+          onchange: (e: Event) => {
+            const account = (e.target as HTMLSelectElement).value;
+            void run(`Loading filters for ${account}…`, () => switchTo(account));
+          },
+        },
+        state.accounts.map((a) => h('option', { value: a }, a)),
+      ),
+      h('button', { onclick: addAccountDialog, title: 'Connect another Google account' }, 'Add account'),
+    ),
     h(
       'div',
       { class: 'actions' },
@@ -313,12 +412,12 @@ function headerView(): HTMLElement {
       h(
         'button',
         {
+          title: `Disconnect ${state.active}`,
           onclick: () =>
             run('Signing out…', async () => {
-              await signOut();
-              state.account = null;
-              state.filters = [];
-              state.labels = [];
+              await signOut(state.active!);
+              await refreshAccounts();
+              if (state.active) await switchTo(state.active);
             }),
         },
         'Sign out',
@@ -360,6 +459,8 @@ function listView(): HTMLElement {
                 { class: 'filter-actions' },
                 h('button', { onclick: () => openEditor(formFromFilter(f), f) }, 'Edit'),
                 h('button', { title: 'Start a new filter from this one', onclick: () => openEditor(formFromFilter(f)) }, 'Duplicate'),
+                state.accounts.length > 1 &&
+                  h('button', { title: 'Copy this filter to another Google account', onclick: () => copyFilterDialog(f) }, 'Copy to…'),
                 h('button', { class: 'danger', onclick: () => removeFilter(f) }, 'Delete'),
               ),
             ),
@@ -385,6 +486,7 @@ function listView(): HTMLElement {
 
 function openEditor(form: FilterForm, original?: GmailFilter): void {
   const dialog = $<HTMLDialogElement>('editor');
+  const gmail = client();
   const errorsEl = h('div', { class: 'banner error', hidden: true });
   const preview = h('code', { class: 'criteria' });
   const updatePreview = () => {
@@ -455,7 +557,7 @@ function openEditor(form: FilterForm, original?: GmailFilter): void {
       if (!name) return;
       try {
         newLabelBtn.disabled = true;
-        const label = state.labels.find((l) => l.name.toLowerCase() === name.toLowerCase()) ?? (await createLabel(name));
+        const label = state.labels.find((l) => l.name.toLowerCase() === name.toLowerCase()) ?? (await gmail.createLabel(name));
         if (!state.labels.some((l) => l.id === label.id)) state.labels.push({ ...label, type: 'user' });
         form.labelId = label.id;
         fillLabelSlot();
@@ -479,7 +581,7 @@ function openEditor(form: FilterForm, original?: GmailFilter): void {
         e.preventDefault();
         const q = describeCriteria(formToFilter(form).filter.criteria);
         if (!q) return;
-        const user = state.account?.email ? `?authuser=${encodeURIComponent(state.account.email)}` : '';
+        const user = `?authuser=${encodeURIComponent(gmail.account)}`;
         void browser.windows.openDefaultBrowser(`https://mail.google.com/mail/u/0/${user}#search/${encodeURIComponent(q)}`);
       },
     },
@@ -506,9 +608,9 @@ function openEditor(form: FilterForm, original?: GmailFilter): void {
     }
     dialog.close();
     await run(original ? 'Saving filter…' : 'Creating filter…', async () => {
-      if (original?.id) await replaceFilter(original.id, filter);
-      else await createFilter(filter);
-      state.filters = await listFilters();
+      if (original?.id) await gmail.replaceFilter(original.id, filter);
+      else await gmail.createFilter(filter);
+      if (gmail.account === state.active) state.filters = await gmail.listFilters();
       state.notice = original ? 'Filter updated.' : 'Filter created.';
     });
   };
@@ -518,7 +620,7 @@ function openEditor(form: FilterForm, original?: GmailFilter): void {
     h(
       'form',
       { class: 'form editor', onsubmit: save },
-      h('h2', {}, original ? 'Edit filter' : 'New filter'),
+      h('h2', {}, original ? 'Edit filter' : 'New filter', ' ', h('span', { class: 'muted' }, `\u2014 ${gmail.account}`)),
       errorsEl,
       h(
         'fieldset',
@@ -656,14 +758,14 @@ async function removeFilter(f: GmailFilter): Promise<void> {
   const summary = describeCriteria(f.criteria);
   if (!f.id || !(await confirmDialog(`Delete the filter "${summary}"? This can\u2019t be undone.`, 'Delete'))) return;
   await run('Deleting filter…', async () => {
-    await deleteFilter(f.id!);
+    await client().deleteFilter(f.id!);
     state.filters = state.filters.filter((x) => x.id !== f.id);
     state.notice = 'Filter deleted.';
   });
 }
 
 function exportFile(): void {
-  const xml = exportXml(state.filters, (id) => state.labels.find((l) => l.id === id)?.name, state.account?.email);
+  const xml = exportXml(state.filters, (id) => state.labels.find((l) => l.id === id)?.name, state.active ?? '');
   const url = URL.createObjectURL(new Blob([xml], { type: 'application/xml' }));
   const a = h('a', { href: url, download: 'mailFilters.xml' });
   document.body.append(a);
@@ -672,8 +774,31 @@ function exportFile(): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+async function runImport(account: string, items: ImportedFilter[], verb: string): Promise<void> {
+  await run(`${verb}…`, async () => {
+    const gmail = gmailClient(account);
+    const isActive = account === state.active;
+    const [labels, existing] = isActive
+      ? [state.labels, state.filters]
+      : await Promise.all([gmail.listLabels(), gmail.listFilters()]);
+    const result = await importFilters(gmail, labels, existing, items, (done, total) => {
+      state.busy = `${verb}… ${done}/${total}`;
+      render();
+    });
+    if (isActive) {
+      state.labels = result.labels;
+      state.filters = await gmail.listFilters();
+    }
+    const where = isActive ? '' : ` in ${account}`;
+    state.notice =
+      `Created ${result.created} filter${result.created === 1 ? '' : 's'}${where}` +
+      (result.skipped ? `, skipped ${result.skipped} already present.` : '.');
+    if (result.failures.length) state.error = `${result.failures.length} failed:\n${result.failures.join('\n')}`;
+  });
+}
+
 async function importFile(file: File): Promise<void> {
-  let imported;
+  let imported: ImportedFilter[];
   try {
     imported = parseXml(await file.text());
   } catch (e) {
@@ -681,55 +806,73 @@ async function importFile(file: File): Promise<void> {
     render();
     return;
   }
+  const account = state.active!;
   const ok = await confirmDialog(
-    `Import ${imported.length} filter${imported.length === 1 ? '' : 's'} into ${state.account?.email || 'this account'}? ` +
+    `Import ${imported.length} filter${imported.length === 1 ? '' : 's'} into ${account}? ` +
       'Missing labels will be created; filters identical to existing ones are skipped.',
     'Import',
     false,
   );
-  if (!ok) return;
+  if (ok) await runImport(account, imported, 'Importing filters');
+}
 
-  await run('Importing filters…', async () => {
-    const byName = new Map(state.labels.map((l) => [l.name.toLowerCase(), l.id]));
-    const existing = new Set(state.filters.map(filterKey));
-    let created = 0;
-    let skipped = 0;
-    const failures: string[] = [];
-    for (const [i, { filter, labelNames }] of imported.entries()) {
-      state.busy = `Importing filters… ${i + 1}/${imported.length}`;
-      render();
-      try {
-        for (const name of labelNames) {
-          let id = byName.get(name.toLowerCase());
-          if (!id) {
-            const label = await createLabel(name);
-            state.labels.push({ ...label, type: 'user' });
-            byName.set(name.toLowerCase(), (id = label.id));
-          }
-          (filter.action.addLabelIds ??= []).push(id);
-        }
-        if (existing.has(filterKey(filter))) {
-          skipped++;
-          continue;
-        }
-        await createFilter(filter);
-        existing.add(filterKey(filter));
-        created++;
-      } catch (e) {
-        failures.push(`${describeCriteria(filter.criteria)}: ${e instanceof Error ? e.message : e}`);
-      }
-    }
-    state.filters = await listFilters();
-    state.notice = `Imported ${created}, skipped ${skipped} duplicate${skipped === 1 ? '' : 's'}.`;
-    if (failures.length) state.error = `${failures.length} failed:\n${failures.join('\n')}`;
-  });
+function copyFilterDialog(f: GmailFilter): void {
+  const dialog = $<HTMLDialogElement>('confirm');
+  const targets = state.accounts.filter((a) => a !== state.active);
+  const item = propsToImported(filterToProps(f, (id) => state.labels.find((l) => l.id === id)?.name));
+  dialog.addEventListener(
+    'close',
+    () => {
+      const v = dialog.returnValue;
+      if (v && v !== 'cancel') void runImport(v, [item], `Copying filter to ${v}`);
+    },
+    { once: true },
+  );
+  dialog.replaceChildren(
+    h(
+      'form',
+      { method: 'dialog', class: 'form' },
+      h('h2', {}, 'Copy filter'),
+      h('p', {}, h('code', { class: 'criteria' }, describeCriteria(f.criteria))),
+      h('p', { class: 'hint' }, 'Labels are matched by name and created if missing.'),
+      h('div', { class: 'stack' }, targets.map((a) => h('button', { value: a, class: 'primary' }, `Copy to ${a}`))),
+      h('div', { class: 'actions' }, h('button', { value: 'cancel' }, 'Cancel')),
+    ),
+  );
+  dialog.returnValue = '';
+  dialog.showModal();
 }
 
 async function consumePrefill(): Promise<void> {
-  const prefill = (await browser.storage.local.get(PREFILL_KEY))[PREFILL_KEY] as Partial<FilterForm> | undefined;
-  if (!prefill || !state.account) return;
+  const prefill = (await browser.storage.local.get(PREFILL_KEY))[PREFILL_KEY] as Prefill | undefined;
+  if (!prefill?.form) return;
   await browser.storage.local.remove(PREFILL_KEY);
-  openEditor({ ...emptyForm(), ...prefill });
+  state.pendingPrefill = prefill;
+  await applyPrefill();
+}
+
+/** Opens the editor for a message-based prefill in the account the message belongs to. */
+async function applyPrefill(): Promise<void> {
+  const prefill = state.pendingPrefill;
+  if (!prefill || !state.settings) return;
+  const match = prefill.accountEmails.find((e) => state.accounts.includes(e));
+  const wanted = prefill.accountEmails.find((e) => state.thunderbirdEmails.includes(e));
+
+  if (match) {
+    state.pendingPrefill = null;
+    if (match !== state.active) await run(`Loading filters for ${match}…`, () => switchTo(match));
+  } else if (wanted) {
+    // A Gmail account from Thunderbird that isn't connected yet: ask to connect it first.
+    state.notice = `This message is in ${wanted}. Connect that account to create the filter there.`;
+    render();
+    if (state.active) addAccountDialog();
+    return;
+  } else if (state.active) {
+    state.pendingPrefill = null;
+  } else {
+    return; // keep it until an account is connected
+  }
+  openEditor({ ...emptyForm(), ...prefill.form });
 }
 
 async function focusSelf(): Promise<void> {
@@ -752,12 +895,10 @@ browser.storage.onChanged.addListener((changes, area) => {
 
 async function init(): Promise<void> {
   state.settings = await getSettings();
-  state.account = state.settings ? await currentAccount() : null;
+  await Promise.all([refreshAccounts(), loadThunderbirdEmails()]);
   render();
-  if (state.account) {
-    await run('Loading filters…', loadData);
-    await consumePrefill();
-  }
+  if (state.active) await run(`Loading filters for ${state.active}…`, loadData);
+  await consumePrefill();
 }
 
 void init();

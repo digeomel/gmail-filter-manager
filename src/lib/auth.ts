@@ -13,7 +13,6 @@ const SCOPES = ['openid', 'email', SCOPE_FILTERS, SCOPE_LABELS];
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke';
-const TOKENS_KEY = 'tokens';
 
 interface StoredTokens {
   accessToken: string;
@@ -21,6 +20,7 @@ interface StoredTokens {
   refreshToken?: string;
   email?: string;
 }
+
 
 export class NotSignedInError extends Error {
   constructor(message = 'Not signed in.') {
@@ -98,21 +98,44 @@ async function tokenRequest(params: Record<string, string>): Promise<any> {
   return body;
 }
 
-async function loadTokens(): Promise<StoredTokens | undefined> {
-  return (await browser.storage.local.get(TOKENS_KEY))[TOKENS_KEY];
+// ---------- per-account token storage ----------
+
+const ACCOUNTS_KEY = 'googleAccounts';
+const ACTIVE_KEY = 'activeAccount';
+const LEGACY_TOKENS_KEY = 'tokens';
+
+type TokenMap = Record<string, StoredTokens>;
+
+const norm = (email: string) => email.trim().toLowerCase();
+
+async function loadAll(): Promise<TokenMap> {
+  const stored = await browser.storage.local.get([ACCOUNTS_KEY, LEGACY_TOKENS_KEY]);
+  const map: TokenMap = stored[ACCOUNTS_KEY] ?? {};
+  const legacy = stored[LEGACY_TOKENS_KEY] as StoredTokens | undefined;
+  if (legacy) {
+    // Migrate the single-account format from v0.1.
+    if (legacy.email) map[norm(legacy.email)] = legacy;
+    await browser.storage.local.set({ [ACCOUNTS_KEY]: map });
+    await browser.storage.local.remove(LEGACY_TOKENS_KEY);
+  }
+  return map;
 }
 
-async function storeTokens(tokens: StoredTokens): Promise<void> {
-  await browser.storage.local.set({ [TOKENS_KEY]: tokens });
+async function saveAll(map: TokenMap): Promise<void> {
+  await browser.storage.local.set({ [ACCOUNTS_KEY]: map });
 }
 
-async function clearTokens(): Promise<void> {
-  await browser.storage.local.remove(TOKENS_KEY);
+async function updateAccount(email: string, tokens: StoredTokens | null): Promise<void> {
+  const map = await loadAll();
+  if (tokens) map[email] = tokens;
+  else delete map[email];
+  await saveAll(map);
 }
 
 // ---------- public API ----------
 
-export async function signIn(loginHint?: string): Promise<string | undefined> {
+/** Runs Google sign-in and stores the account. Returns the (lower-cased) email that signed in. */
+export async function signIn(loginHint?: string): Promise<string> {
   const settings = await requireSettings();
   const redirectUri = redirectUrlFor(settings);
   const verifier = randomString(48);
@@ -129,7 +152,7 @@ export async function signIn(loginHint?: string): Promise<string | undefined> {
     code_challenge_method: 'S256',
     state,
     access_type: 'offline',
-    prompt: 'consent',
+    prompt: loginHint ? 'consent' : 'select_account consent',
     ...(loginHint ? { login_hint: loginHint } : {}),
   }).toString();
 
@@ -149,16 +172,17 @@ export async function signIn(loginHint?: string): Promise<string | undefined> {
   });
 
   const granted = String(tok.scope ?? '').split(' ');
-  const missing = [SCOPE_FILTERS, SCOPE_LABELS].filter((s) => !granted.includes(s));
-  if (missing.length) {
+  if (![SCOPE_FILTERS, SCOPE_LABELS].every((s) => granted.includes(s))) {
     throw new Error(
       'Google did not grant all permissions. Sign in again and tick every checkbox on the consent screen ' +
         '(filters/settings and labels).',
     );
   }
+  const rawEmail = tok.id_token ? (jwtPayload(tok.id_token).email as string | undefined) : undefined;
+  if (!rawEmail) throw new Error('Google did not return the account email address.');
+  const email = norm(rawEmail);
 
-  const email = tok.id_token ? (jwtPayload(tok.id_token).email as string | undefined) : undefined;
-  await storeTokens({
+  await updateAccount(email, {
     accessToken: tok.access_token,
     expiresAt: Date.now() + Number(tok.expires_in) * 1000,
     refreshToken: tok.refresh_token,
@@ -167,52 +191,67 @@ export async function signIn(loginHint?: string): Promise<string | undefined> {
   return email;
 }
 
-let refreshInFlight: Promise<string> | null = null;
+const refreshInFlight = new Map<string, Promise<string>>();
 
-export async function getAccessToken(forceRefresh = false): Promise<string> {
-  const tokens = await loadTokens();
-  if (!tokens) throw new NotSignedInError();
+export async function getAccessToken(account: string, forceRefresh = false): Promise<string> {
+  const email = norm(account);
+  const tokens = (await loadAll())[email];
+  if (!tokens) throw new NotSignedInError(`${email} is not signed in.`);
   if (!forceRefresh && tokens.expiresAt - 60_000 > Date.now()) return tokens.accessToken;
   if (!tokens.refreshToken) {
-    await clearTokens();
-    throw new NotSignedInError('Your session expired. Please sign in again.');
+    await updateAccount(email, null);
+    throw new NotSignedInError(`The session for ${email} expired. Please sign in again.`);
   }
-  refreshInFlight ??= (async () => {
-    try {
-      const settings = await requireSettings();
-      const tok = await tokenRequest({
-        ...clientParams(settings),
-        grant_type: 'refresh_token',
-        refresh_token: tokens.refreshToken!,
-      });
-      await storeTokens({
-        ...tokens,
-        accessToken: tok.access_token,
-        expiresAt: Date.now() + Number(tok.expires_in) * 1000,
-        refreshToken: tok.refresh_token ?? tokens.refreshToken,
-      });
-      return tok.access_token as string;
-    } catch (e) {
-      if ((e as { code?: string }).code === 'invalid_grant') {
-        await clearTokens();
-        throw new NotSignedInError('Google ended the session. Please sign in again.');
+  let pending = refreshInFlight.get(email);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const settings = await requireSettings();
+        const tok = await tokenRequest({
+          ...clientParams(settings),
+          grant_type: 'refresh_token',
+          refresh_token: tokens.refreshToken!,
+        });
+        await updateAccount(email, {
+          ...tokens,
+          accessToken: tok.access_token,
+          expiresAt: Date.now() + Number(tok.expires_in) * 1000,
+          refreshToken: tok.refresh_token ?? tokens.refreshToken,
+        });
+        return tok.access_token as string;
+      } catch (e) {
+        if ((e as { code?: string }).code === 'invalid_grant') {
+          await updateAccount(email, null);
+          throw new NotSignedInError(`Google ended the session for ${email}. Please sign in again.`);
+        }
+        throw e;
+      } finally {
+        refreshInFlight.delete(email);
       }
-      throw e;
-    } finally {
-      refreshInFlight = null;
-    }
-  })();
-  return refreshInFlight;
+    })();
+    refreshInFlight.set(email, pending);
+  }
+  return pending;
 }
 
-/** Returns the signed-in account (email may be empty), or null when signed out. */
-export async function currentAccount(): Promise<{ email: string } | null> {
-  const tokens = await loadTokens();
-  return tokens ? { email: tokens.email ?? '' } : null;
+/** Signed-in Google accounts (lower-cased emails), sorted. */
+export async function signedInAccounts(): Promise<string[]> {
+  return Object.keys(await loadAll()).sort();
 }
 
-export async function signOut(): Promise<void> {
-  const tokens = await loadTokens();
+export async function getActiveAccount(): Promise<string | null> {
+  const accounts = await signedInAccounts();
+  const active = (await browser.storage.local.get(ACTIVE_KEY))[ACTIVE_KEY] as string | undefined;
+  return active && accounts.includes(active) ? active : (accounts[0] ?? null);
+}
+
+export async function setActiveAccount(account: string): Promise<void> {
+  await browser.storage.local.set({ [ACTIVE_KEY]: norm(account) });
+}
+
+export async function signOut(account: string): Promise<void> {
+  const email = norm(account);
+  const tokens = (await loadAll())[email];
   const token = tokens?.refreshToken ?? tokens?.accessToken;
   if (token) {
     await fetch(REVOKE_ENDPOINT, {
@@ -221,8 +260,10 @@ export async function signOut(): Promise<void> {
       body: new URLSearchParams({ token }),
     }).catch(() => undefined);
   }
-  await clearTokens();
+  await updateAccount(email, null);
 }
 
-/** Drop local tokens without revoking (used when the client configuration changes). */
-export const forgetTokens = clearTokens;
+/** Drop all local tokens without revoking (used when the client configuration changes). */
+export async function forgetAllAccounts(): Promise<void> {
+  await browser.storage.local.remove([ACCOUNTS_KEY, ACTIVE_KEY, LEGACY_TOKENS_KEY]);
+}

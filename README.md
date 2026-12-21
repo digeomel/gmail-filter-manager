@@ -7,6 +7,10 @@ duplicate, delete, and import/export in Gmail's own `mailFilters.xml` format.
 - Right-click a message → **Create Gmail filter from message…** pre-fills the sender
   (or the mailing list, when the message has a `List-Id`).
 - Flags filters that share identical criteria; skips exact duplicates on import.
+- Multiple Google accounts: connect each once, switch with the account picker. Gmail addresses
+  configured in Thunderbird are offered as one-click sign-ins, the message context menu uses the
+  account the message belongs to, and **Copy to…** copies a filter to another account
+  (labels matched by name, created if missing).
 
 ## How it talks to Google
 
@@ -16,7 +20,11 @@ and calls the Gmail API directly from Thunderbird. There is no server; tokens st
 extension's local storage.
 
 Scopes: `gmail.settings.basic` (filters) and `gmail.labels` (label names / creating labels),
-plus `openid email` to show which account is signed in.
+plus `openid email` to know which account signed in. Tokens are stored per account.
+
+Thunderbird permissions: `identity`, `storage`, `menus`, `messagesRead` (sender and List-Id of the
+right-clicked message) and `accountsRead` (which account a message belongs to, and which Gmail
+addresses to offer for sign-in).
 
 The default client type is **Desktop app**, using the loopback redirect
 `http://127.0.0.1/mozoauth2/<hash>` that Gecko intercepts (no local server is involved).
@@ -75,7 +83,8 @@ src/
   background.ts       toolbar button, message context menu, opens/focuses the manager tab
   manager.ts          the manager UI (setup, sign-in, list, editor, import/export)
   lib/auth.ts         OAuth (PKCE, refresh, revoke), redirect URL helpers
-  lib/gmail.ts        Gmail API client (filters, labels)
+  lib/gmail.ts        Gmail API client bound to one account (filters, labels)
+  lib/importFilters.ts  create filters in an account (import, copy between accounts)
   lib/filterModel.ts  filter ⇄ form mapping, validation, duplicate keys
   lib/filterXml.ts    mailFilters.xml export/import
   lib/describe.ts     human-readable criteria/actions
@@ -89,4 +98,5 @@ tests/                logic tests (run in Node)
 - Gmail's API cannot update a filter: edits are "create new, then delete old" (shown in the editor).
 - Forwarding only works to addresses already verified in Gmail settings.
 - Gmail's XML format cannot express "remove a user label"; such actions are left out of exports.
-- One Google account at a time (sign out to switch).
+- Each Google account must approve the app once. Google Workspace accounts may be blocked from
+  unverified apps by their admin.

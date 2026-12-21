@@ -2,7 +2,14 @@ import type { FilterForm } from './lib/filterModel';
 
 const MANAGER_PAGE = 'manager.html';
 const MENU_ID = 'create-gmail-filter';
-export const PREFILL_KEY = 'pendingPrefill';
+const PREFILL_KEY = 'pendingPrefill';
+
+/** What the context menu hands to the manager tab. */
+export interface Prefill {
+  form: Partial<FilterForm>;
+  /** Email addresses of the Thunderbird account the message belongs to. */
+  accountEmails: string[];
+}
 
 /** Focus an open manager tab (it answers the message), or open a new one. */
 async function openManager(): Promise<void> {
@@ -19,7 +26,7 @@ function emailFrom(author: string): string {
   return (angle ? angle[1] : author).trim();
 }
 
-async function prefillFor(msg: browser.messages.MessageHeader): Promise<Partial<FilterForm>> {
+async function prefillFor(msg: browser.messages.MessageHeader): Promise<Prefill> {
   let listId: string | undefined;
   try {
     const full = await browser.messages.getFull(msg.id);
@@ -28,8 +35,18 @@ async function prefillFor(msg: browser.messages.MessageHeader): Promise<Partial<
   } catch {
     // Headers unavailable; fall back to the sender.
   }
+
+  let accountEmails: string[] = [];
+  try {
+    const account = msg.folder ? await browser.accounts.get(msg.folder.accountId, false) : null;
+    accountEmails = (account?.identities ?? []).map((i) => i.email.toLowerCase()).filter(Boolean);
+  } catch {
+    // Unknown account; the manager will use the active Google account.
+  }
+
   // Mailing lists have many senders; matching the list is what people usually want.
-  return listId ? { query: `list:(${listId})` } : { from: emailFrom(msg.author) };
+  const form: Partial<FilterForm> = listId ? { query: `list:(${listId})` } : { from: emailFrom(msg.author) };
+  return { form, accountEmails };
 }
 
 browser.action.onClicked.addListener(() => {

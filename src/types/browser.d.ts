@@ -54,11 +54,27 @@ declare namespace browser {
       author: string;
       subject: string;
       recipients: string[];
+      folder?: { accountId: string; path?: string };
     }
     interface MessagePart {
       headers?: Record<string, string[]>;
     }
     function getFull(messageId: number): Promise<MessagePart>;
+  }
+
+  namespace accounts {
+    interface MailIdentity {
+      email: string;
+      name?: string;
+    }
+    interface MailAccount {
+      id: string;
+      name: string;
+      type: string;
+      identities: MailIdentity[];
+    }
+    function list(includeFolders?: boolean): Promise<MailAccount[]>;
+    function get(accountId: string, includeFolders?: boolean): Promise<MailAccount | null>;
   }
 
   namespace menus {
