@@ -29,8 +29,11 @@ the redirect URL.
 1. Create a project in the Google Cloud Console.
 2. Enable the **Gmail API**.
 3. Google Auth Platform → Branding (app name, email) → Audience: **External**, then **Publish app**.
-   (In "Testing", Google expires authorizations after 7 days.)
-4. Data Access → add `…/auth/gmail.settings.basic` and `…/auth/gmail.labels`.
+   (In "Testing", only addresses listed under Audience → Test users can sign in, and Google
+   expires their authorizations after 7 days.)
+4. Data Access → Add or remove scopes → "Manually add scopes", paste the full URLs
+   `https://www.googleapis.com/auth/gmail.settings.basic` and
+   `https://www.googleapis.com/auth/gmail.labels`, add them to the table, tick and save.
 5. Clients → create a **Desktop app** client → paste ID and secret into the add-on.
 
 At sign-in Google shows "Google hasn't verified this app". That is expected for a personal client:

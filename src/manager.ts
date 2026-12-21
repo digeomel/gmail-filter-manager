@@ -199,8 +199,16 @@ function setupView(): HTMLElement {
       { class: 'steps' },
       h('li', {}, 'Open the ', h('a', { href: '#', onclick: openExternal('https://console.cloud.google.com/projectcreate') }, 'Google Cloud Console'), ' and create a project (any name).'),
       h('li', {}, 'Enable the ', h('a', { href: '#', onclick: openExternal('https://console.cloud.google.com/apis/library/gmail.googleapis.com') }, 'Gmail API'), ' for that project.'),
-      h('li', {}, 'In ', h('a', { href: '#', onclick: openExternal('https://console.cloud.google.com/auth/overview') }, 'Google Auth Platform'), ': fill in Branding (app name, your email); under Audience choose External, then ', h('b', {}, 'Publish app'), '. Staying in "Testing" makes Google sign you out every 7 days.'),
-      h('li', {}, 'Under Data Access, add the scopes ', h('code', {}, '…/auth/gmail.settings.basic'), ' and ', h('code', {}, '…/auth/gmail.labels'), '.'),
+      h('li', {}, 'In ', h('a', { href: '#', onclick: openExternal('https://console.cloud.google.com/auth/overview') }, 'Google Auth Platform'), ': fill in Branding (app name, your email); under Audience choose External, then ', h('b', {}, 'Publish app'), '. (If you keep it in "Testing", you must add your Gmail address under Audience → Test users, and Google signs you out every 7 days.)'),
+      h(
+        'li',
+        {},
+        'Under Data Access → Add or remove scopes → "Manually add scopes", paste these two full URLs, click Add to table, tick them and save:',
+        h('br', {}),
+        h('code', { class: 'copyable' }, 'https://www.googleapis.com/auth/gmail.settings.basic'),
+        h('br', {}),
+        h('code', { class: 'copyable' }, 'https://www.googleapis.com/auth/gmail.labels'),
+      ),
       h('li', {}, 'Under Clients, create a client of type ', h('b', {}, 'Desktop app'), ' and paste its ID and secret below.'),
     ),
     h(
