@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gmail Filter Manager for Thunderbird</title>
+    <meta name="description" content="A Thunderbird add-on to view, create, edit, copy, import and export your Gmail filters." />
+    <link rel="icon" href="icon.svg" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="icon.svg" alt="" />
+        <h1>Gmail Filter Manager</h1>
+      </header>
+      <p class="lead">Manage your Gmail server-side filters without leaving Thunderbird.</p>
+
+      <h2>Features</h2>
+      <ul>
+        <li>List and search all filters; create, edit, duplicate and delete them.</li>
+        <li>Right-click a message → <em>Create Gmail filter from message…</em></li>
+        <li>Several Google accounts, with one-click sign-in for Gmail accounts already in Thunderbird.</li>
+        <li>Copy a filter to another account; import and export Gmail’s own <code>mailFilters.xml</code>.</li>
+      </ul>
+
+      <h2>How it works</h2>
+      <div class="card">
+        <p>
+          The add-on talks to the Gmail API directly from Thunderbird, through a Google OAuth client
+          that <strong>you</strong> create in your own Google Cloud project. There is no server in between,
+          and the developer never receives any of your data. It can read and change filters and labels,
+          not your messages.
+        </p>
+      </div>
+
+      <h2>Get started</h2>
+      <p>
+        Setup takes about ten minutes and is described in the
+        <a href="https://github.com/digeomel/gmail-filter-manager#readme">README</a>; the add-on also walks you
+        through it on first start.
+      </p>
+
+      <footer>
+        <a href="privacy.html">Privacy policy</a> ·
+        <a href="https://github.com/digeomel/gmail-filter-manager">Source code</a> ·
+        <a href="https://github.com/digeomel/gmail-filter-manager/issues">Support</a>
+      </footer>
+    </main>
+  </body>
+</html>

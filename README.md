@@ -3,6 +3,9 @@
 Manage your Gmail **server-side** filters from inside Thunderbird: list, search, create, edit,
 duplicate, delete, and import/export in Gmail's own `mailFilters.xml` format.
 
+Homepage: <https://digeomel.github.io/gmail-filter-manager/> ·
+[Privacy policy](PRIVACY.md)
+
 - Toolbar button **Gmail Filters** opens the manager in a tab.
 - Right-click a message → **Create Gmail filter from message…** pre-fills the sender
   (or the mailing list, when the message has a `List-Id`).
@@ -36,7 +39,10 @@ the redirect URL.
 
 1. Create a project in the Google Cloud Console.
 2. Enable the **Gmail API**.
-3. Google Auth Platform → Branding (app name, email) → Audience: **External**, then **Publish app**.
+3. Google Auth Platform → Branding: app name, your support email, and for
+   **Application home page** `https://digeomel.github.io/gmail-filter-manager/` and
+   **Application privacy policy link** `https://digeomel.github.io/gmail-filter-manager/privacy.html`.
+   Then Audience: **External**, then **Publish app**.
    (In "Testing", only addresses listed under Audience → Test users can sign in, and Google
    expires their authorizations after 7 days.)
 4. Data Access → Add or remove scopes → "Manually add scopes", paste the full URLs
@@ -75,6 +81,11 @@ addons.thunderbird.net (listed or unlisted/self-distributed).
 The code is bundled, so reviewers need the source: upload a zip of this folder (without
 `node_modules/`, `dist/`, `web-ext-artifacts/`) together with these build steps:
 `npm ci && npm run package` (Node 20+).
+
+## Homepage
+
+`docs/` is the GitHub Pages site (Settings → Pages → Deploy from branch `main`, folder `/docs`);
+`docs/privacy.html` mirrors `PRIVACY.md`.
 
 ## Project layout
 

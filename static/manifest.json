@@ -4,6 +4,7 @@
   "description": "View, create, edit, import and export your Gmail server-side filters from Thunderbird.",
   "version": "0.2.0",
   "author": "digeomel",
+  "homepage_url": "https://digeomel.github.io/gmail-filter-manager/",
   "browser_specific_settings": {
     "gecko": {
       "id": "gmail-filter-manager@digeomel.github.io",
