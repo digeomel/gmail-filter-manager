@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Gmail Filter Manager",
+  "description": "View, create, edit, import and export your Gmail server-side filters from Thunderbird.",
+  "version": "0.1.0",
+  "author": "digeomel",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "gmail-filter-manager@digeomel.github.io",
+      "strict_min_version": "128.0"
+    }
+  },
+  "icons": {
+    "32": "icons/icon.svg",
+    "64": "icons/icon.svg"
+  },
+  "action": {
+    "default_title": "Gmail Filters",
+    "default_icon": "icons/icon.svg"
+  },
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "options_ui": {
+    "page": "manager.html",
+    "open_in_tab": true
+  },
+  "permissions": ["identity", "storage", "menus", "messagesRead"],
+  "host_permissions": [
+    "https://gmail.googleapis.com/*",
+    "https://oauth2.googleapis.com/*"
+  ]
+}

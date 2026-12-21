@@ -1,0 +1,24 @@
+{
+  "name": "gmail-filter-manager",
+  "version": "0.1.0",
+  "description": "Thunderbird add-on to manage Gmail server-side filters",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "package": "node build.mjs --package",
+    "typecheck": "tsc -p .",
+    "test": "esbuild tests/logic.test.ts --bundle --platform=node --format=esm --outfile=.test-out/logic.test.mjs --log-level=warning && node .test-out/logic.test.mjs"
+  },
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "typescript": "^7.1.2"
+  },
+  "private": true,
+  "type": "module"
+}

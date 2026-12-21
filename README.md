@@ -1,0 +1,89 @@
+# Gmail Filter Manager for Thunderbird
+
+Manage your Gmail **server-side** filters from inside Thunderbird: list, search, create, edit,
+duplicate, delete, and import/export in Gmail's own `mailFilters.xml` format.
+
+- Toolbar button **Gmail Filters** opens the manager in a tab.
+- Right-click a message → **Create Gmail filter from message…** pre-fills the sender
+  (or the mailing list, when the message has a `List-Id`).
+- Flags filters that share identical criteria; skips exact duplicates on import.
+
+## How it talks to Google
+
+Each user connects the add-on to **their own Google Cloud OAuth client** ("bring your own client").
+The add-on uses the OAuth authorization-code flow with PKCE through `browser.identity.launchWebAuthFlow`
+and calls the Gmail API directly from Thunderbird. There is no server; tokens stay in the
+extension's local storage.
+
+Scopes: `gmail.settings.basic` (filters) and `gmail.labels` (label names / creating labels),
+plus `openid email` to show which account is signed in.
+
+The default client type is **Desktop app**, using the loopback redirect
+`http://127.0.0.1/mozoauth2/<hash>` that Gecko intercepts (no local server is involved).
+**Web application** clients also work: register the `https://<hash>.extensions.allizom.org/` URL the
+setup page shows. The hash is derived from the add-on ID in `manifest.json`; changing the ID changes
+the redirect URL.
+
+### Google Cloud setup (once per user, also shown in the add-on)
+
+1. Create a project in the Google Cloud Console.
+2. Enable the **Gmail API**.
+3. Google Auth Platform → Branding (app name, email) → Audience: **External**, then **Publish app**.
+   (In "Testing", Google expires authorizations after 7 days.)
+4. Data Access → add `…/auth/gmail.settings.basic` and `…/auth/gmail.labels`.
+5. Clients → create a **Desktop app** client → paste ID and secret into the add-on.
+
+At sign-in Google shows "Google hasn't verified this app". That is expected for a personal client:
+choose Advanced → Go to (app).
+
+## Development
+
+```sh
+npm install
+npm run typecheck   # tsc, no emit
+npm test            # pure logic tests (filter model, descriptions, XML round trip)
+npm run build       # esbuild → dist/
+npm run watch       # rebuild on change
+npm run package     # dist/ → web-ext-artifacts/gmail-filter-manager-<version>.xpi
+```
+
+Thunderbird only runs JavaScript: `src/*.ts` is bundled by esbuild into `dist/background.js` and
+`dist/manager.js` (IIFE, target Firefox/Thunderbird 128). `static/` (manifest, HTML, CSS, icon) is
+copied as-is.
+
+**Try it:** Thunderbird → Tools → Developer Tools → Debug Add-ons → *Load Temporary Add-on…* →
+pick `dist/manifest.json`. Use *Reload* there after `npm run build`.
+
+**Install:** Tools → Add-ons and Themes → gear menu → *Install Add-on From File…* → the `.xpi`.
+Unsigned add-ons install permanently only in builds that allow it (Developer/Daily, or with
+`xpinstall.signatures.required = false` where honoured). Otherwise sign it through
+addons.thunderbird.net (listed or unlisted/self-distributed).
+
+## Publishing on addons.thunderbird.net
+
+The code is bundled, so reviewers need the source: upload a zip of this folder (without
+`node_modules/`, `dist/`, `web-ext-artifacts/`) together with these build steps:
+`npm ci && npm run package` (Node 20+).
+
+## Project layout
+
+```
+src/
+  background.ts       toolbar button, message context menu, opens/focuses the manager tab
+  manager.ts          the manager UI (setup, sign-in, list, editor, import/export)
+  lib/auth.ts         OAuth (PKCE, refresh, revoke), redirect URL helpers
+  lib/gmail.ts        Gmail API client (filters, labels)
+  lib/filterModel.ts  filter ⇄ form mapping, validation, duplicate keys
+  lib/filterXml.ts    mailFilters.xml export/import
+  lib/describe.ts     human-readable criteria/actions
+  types/browser.d.ts  minimal typings for the MailExtension APIs used
+static/               manifest.json, manager.html, manager.css, icons
+tests/                logic tests (run in Node)
+```
+
+## Known limits
+
+- Gmail's API cannot update a filter: edits are "create new, then delete old" (shown in the editor).
+- Forwarding only works to addresses already verified in Gmail settings.
+- Gmail's XML format cannot express "remove a user label"; such actions are left out of exports.
+- One Google account at a time (sign out to switch).
