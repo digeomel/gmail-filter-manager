@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Gmail Filter Manager",
   "description": "View, create, edit, import and export your Gmail server-side filters from Thunderbird.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "digeomel",
   "homepage_url": "https://digeomel.github.io/gmail-filter-manager/",
   "browser_specific_settings": {
