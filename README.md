@@ -1,3 +1,5 @@
+<img src="static/icons/icon.svg" alt="" width="96" height="96">
+
 # Gmail Filter Manager for Thunderbird
 
 Manage your Gmail **server-side** filters from inside Thunderbird: list, search, create, edit,
