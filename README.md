@@ -70,8 +70,9 @@ Thunderbird only runs JavaScript: `src/*.ts` is bundled by esbuild into `dist/ba
 `dist/manager.js` (IIFE, target Firefox/Thunderbird 128). `static/` (manifest, HTML, CSS, icon) is
 copied as-is.
 
-**Try it:** Thunderbird → Tools → Developer Tools → Debug Add-ons → *Load Temporary Add-on…* →
-pick `dist/manifest.json`. Use *Reload* there after `npm run build`.
+**Try it:** Add-ons and Themes (Ctrl+Shift+A) → gear icon → *Debug Add-ons* →
+*Load Temporary Add-on…* → pick `dist/manifest.json`. Use *Reload* there after `npm run build`
+(or keep `npm run watch` running). Temporary add-ons are unloaded when Thunderbird restarts.
 
 **Install:** Tools → Add-ons and Themes → gear menu → *Install Add-on From File…* → the `.xpi`.
 Unsigned add-ons install permanently only in builds that allow it (Developer/Daily, or with
