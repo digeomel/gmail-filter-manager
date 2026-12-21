@@ -12,8 +12,14 @@ With your permission, granted on Google's consent screen:
 - **Gmail filters and settings** (`gmail.settings.basic`): to list, create and delete your filters.
 - **Gmail labels** (`gmail.labels`): to show label names and create labels used by filters.
 - **Your Google account email address** (`openid`, `email`): to tell your connected accounts apart.
+- **Modify messages** (`gmail.modify`), _optional_: requested only the first time you choose
+  "Also apply to matching messages" for a filter, and used only then. The add-on asks Gmail for
+  the IDs of the messages matching that filter in the places you selected, shows you how many there
+  are, and after you confirm changes their labels as the filter would (for example archive, mark
+  as read, apply a label, or move to Trash if the filter deletes).
 
-The add-on does **not** read, send or delete your email messages.
+The add-on does **not** read, download or send your email messages, and it changes messages only
+when you apply a filter to existing messages as described above.
 
 Inside Thunderbird it also reads:
 

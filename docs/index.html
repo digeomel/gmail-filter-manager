@@ -21,6 +21,7 @@
         <li>List and search all filters; create, edit, duplicate and delete them.</li>
         <li>Right-click a message → <em>Create Gmail filter from message…</em></li>
         <li>Several Google accounts, with one-click sign-in for Gmail accounts already in Thunderbird.</li>
+        <li>Apply a filter to messages you already have, in the Inbox or labels you choose.</li>
         <li>Copy a filter to another account; import and export Gmail’s own <code>mailFilters.xml</code>.</li>
       </ul>
 
@@ -29,8 +30,8 @@
         <p>
           The add-on talks to the Gmail API directly from Thunderbird, through a Google OAuth client
           that <strong>you</strong> create in your own Google Cloud project. There is no server in between,
-          and the developer never receives any of your data. It can read and change filters and labels,
-          not your messages.
+          and the developer never receives any of your data. It can read and change filters and labels; only if you ask it to apply a filter to messages
+          you already have does it also change those messages’ labels, and it never reads your messages.
         </p>
       </div>
 

@@ -3,7 +3,9 @@ import {
   extensionRedirectUrl,
   forgetAllAccounts,
   getActiveAccount,
+  hasScope,
   NotSignedInError,
+  SCOPE_MODIFY,
   setActiveAccount,
   signedInAccounts,
   signIn,
@@ -23,7 +25,8 @@ import {
   type SizeUnit,
 } from './lib/filterModel';
 import { exportXml, filterToProps, parseXml, propsToImported, type ImportedFilter } from './lib/filterXml';
-import { gmailClient, type GmailFilter, type GmailLabel } from './lib/gmail';
+import { ALL_MAIL, findMatches, retroactiveChanges } from './lib/applyFilter';
+import { gmailClient, type GmailClient, type GmailFilter, type GmailLabel } from './lib/gmail';
 import { importFilters } from './lib/importFilters';
 import { getSettings, saveSettings, type ClientType, type Settings } from './lib/settings';
 
@@ -249,6 +252,7 @@ const state: State = {
 const userLabels = () =>
   state.labels.filter((l) => l.type === 'user').sort((a, b) => a.name.localeCompare(b.name));
 const labelName = (id: string) => state.labels.find((l) => l.id === id)?.name ?? id;
+const scopeName = (id: string) => (id === ALL_MAIL ? 'All Mail' : id === 'INBOX' ? 'Inbox' : labelName(id));
 const client = () => {
   if (!state.active) throw new NotSignedInError();
   return gmailClient(state.active);
@@ -408,6 +412,10 @@ function setupView(): HTMLElement {
         h('code', { class: 'copyable' }, 'https://www.googleapis.com/auth/gmail.settings.basic'),
         h('br', {}),
         h('code', { class: 'copyable' }, 'https://www.googleapis.com/auth/gmail.labels'),
+        h('br', {}),
+        'Optional, to apply filters to messages you already have:',
+        h('br', {}),
+        h('code', { class: 'copyable' }, 'https://www.googleapis.com/auth/gmail.modify'),
       ),
       h('li', {}, 'Under Clients, create a client of type ', h('b', {}, 'Desktop app'), ' and paste its ID and secret below.'),
     ),
@@ -797,6 +805,85 @@ function openEditor(form: FilterForm, original?: GmailFilter, opts: { highlight?
     'Test this search in Gmail ↗',
   );
 
+  // "Also apply to existing messages": off by default, Inbox preselected.
+  let applyOn = false;
+  const scope = new Set<string>(['INBOX']);
+  const scopeSummary = h('span', { class: 'muted' });
+  const updateScopeSummary = () => {
+    scopeSummary.textContent = scope.size ? [...scope].map(scopeName).join(', ') : 'no folder selected';
+  };
+  const folderOptions: [string, string][] = [
+    [ALL_MAIL, 'All Mail (everything except Spam and Trash)'],
+    ['INBOX', 'Inbox'],
+    ...userLabels().map((l) => [l.id, l.name] as [string, string]),
+  ];
+  const folderList = h('div', { class: 'folder-list' });
+  const folderSearch = h('input', {
+    type: 'search',
+    placeholder: 'Find a label or folder…',
+    'aria-label': 'Find a label or folder',
+    oninput: () => fillFolders(),
+  });
+  const fillFolders = () => {
+    const q = folderSearch.value.trim().toLowerCase();
+    folderList.replaceChildren(
+      ...folderOptions
+        .filter(([id, name]) => !q || scope.has(id) || name.toLowerCase().includes(q))
+        .map(([id, name]) =>
+          h(
+            'label',
+            { class: 'check' },
+            h('input', {
+              type: 'checkbox',
+              checked: scope.has(id) || (id !== ALL_MAIL && scope.has(ALL_MAIL)),
+              disabled: id !== ALL_MAIL && scope.has(ALL_MAIL),
+              onchange: (e: Event) => {
+                if ((e.target as HTMLInputElement).checked) scope.add(id);
+                else scope.delete(id);
+                if (id === ALL_MAIL) fillFolders();
+                updateScopeSummary();
+              },
+            }),
+            name,
+          ),
+        ),
+    );
+  };
+  fillFolders();
+  updateScopeSummary();
+  const scopeChooser = h(
+    'div',
+    { class: 'scope-chooser', hidden: true },
+    folderSearch,
+    folderList,
+    h(
+      'p',
+      { class: 'hint' },
+      'Applies this filter\u2019s label changes (archive, mark read, star, label, category, delete\u2026) to matching messages in the selected places. ' +
+        'Forwarding only affects new mail. You\u2019ll see how many messages match before anything changes. ' +
+        'The first time, Google asks for permission to modify messages.',
+    ),
+  );
+  const applySection = h(
+    'fieldset',
+    {},
+    h('legend', {}, 'Existing messages'),
+    h(
+      'label',
+      { class: 'check' },
+      h('input', {
+        type: 'checkbox',
+        onchange: (e: Event) => {
+          applyOn = (e.target as HTMLInputElement).checked;
+          scopeChooser.hidden = !applyOn;
+        },
+      }),
+      'Also apply to matching messages in: ',
+      scopeSummary,
+    ),
+    scopeChooser,
+  );
+
   const save = async (e: Event) => {
     e.preventDefault();
     const { filter, errors } = formToFilter(form);
@@ -805,22 +892,32 @@ function openEditor(form: FilterForm, original?: GmailFilter, opts: { highlight?
       errorsEl.replaceChildren(...errors.map((m) => h('div', {}, m)));
       return;
     }
-    if (original && filterKey(original) === filterKey(filter)) {
+    const scopeIds = [...scope];
+    if (applyOn && !scopeIds.length) {
+      errorsEl.hidden = false;
+      errorsEl.textContent = 'Choose at least one place to apply the filter to, or untick \u201cAlso apply\u201d.';
+      return;
+    }
+    const unchanged = !!original && filterKey(original) === filterKey(filter);
+    if (unchanged && !applyOn) {
       dialog.close();
       return;
     }
-    const duplicate = state.filters.find((f) => f.id !== original?.id && filterKey(f) === filterKey(filter));
+    const duplicate = !unchanged && state.filters.find((f) => f.id !== original?.id && filterKey(f) === filterKey(filter));
     if (duplicate) {
       errorsEl.hidden = false;
       errorsEl.textContent = 'An identical filter already exists.';
       return;
     }
     dialog.close();
-    await run(original ? 'Saving filter…' : 'Creating filter…', async () => {
-      if (original?.id) await gmail.replaceFilter(original.id, filter);
-      else await gmail.createFilter(filter);
-      if (gmail.account === state.active) state.filters = await gmail.listFilters();
-      state.notice = original ? 'Filter updated.' : 'Filter created.';
+    await run(unchanged ? 'Applying filter…' : original ? 'Saving filter…' : 'Creating filter…', async () => {
+      if (!unchanged) {
+        if (original?.id) await gmail.replaceFilter(original.id, filter);
+        else await gmail.createFilter(filter);
+        if (gmail.account === state.active) state.filters = await gmail.listFilters();
+        state.notice = original ? 'Filter updated.' : 'Filter created.';
+      }
+      if (applyOn) await applyToExisting(gmail, filter, scopeIds);
     });
   };
 
@@ -927,6 +1024,7 @@ function openEditor(form: FilterForm, original?: GmailFilter, opts: { highlight?
             [...form.otherAdd.map((id) => `add ${labelName(id)}`), ...form.otherRemove.map((id) => `remove ${labelName(id)}`)].join(', '),
           ),
       ),
+      applySection,
       original && h('p', { class: 'hint' }, 'Gmail can\u2019t edit filters in place: saving creates the new version, then deletes the old one.'),
       h(
         'div',
@@ -940,6 +1038,54 @@ function openEditor(form: FilterForm, original?: GmailFilter, opts: { highlight?
 }
 
 // ---------- actions ----------
+
+/** Runs a filter's label changes on matching messages that already exist, after confirmation. */
+async function applyToExisting(gmail: GmailClient, filter: GmailFilter, scope: string[]): Promise<void> {
+  const prefix = state.notice ? state.notice + ' ' : '';
+  const { add, remove } = retroactiveChanges(filter.action);
+  if (!add.length && !remove.length) {
+    state.notice = prefix + 'Nothing to apply to existing messages: forwarding only affects new mail.';
+    return;
+  }
+  if (!(await hasScope(gmail.account, SCOPE_MODIFY))) {
+    state.busy = 'Waiting for Google\u2019s permission to modify messages…';
+    render();
+    const email = await signIn(gmail.account, [SCOPE_MODIFY]);
+    if (email !== gmail.account) {
+      throw new Error(`Permission was granted for ${email}, not ${gmail.account}. Try again and choose ${gmail.account}.`);
+    }
+  }
+
+  const where = scope.map(scopeName).join(', ');
+  state.busy = `Finding matching messages in ${where}…`;
+  render();
+  const ids = await findMatches(gmail, filter.criteria, scope, (n) => {
+    state.busy = `Finding matching messages in ${where}… ${n}`;
+    render();
+  });
+  if (!ids.length) {
+    state.notice = prefix + `No existing messages match in ${where}.`;
+    return;
+  }
+
+  const plural = ids.length === 1 ? '' : 's';
+  const what = describeActions({ addLabelIds: add, removeLabelIds: remove }, labelName).join(', ');
+  const ok = await confirmDialog(
+    `${ids.length} existing message${plural} in ${where} match this filter. Apply \u201c${what}\u201d to ${ids.length === 1 ? 'it' : 'them'} now?`,
+    `Apply to ${ids.length}`,
+    false,
+  );
+  if (!ok) {
+    state.notice = prefix + 'Existing messages were left unchanged.';
+    return;
+  }
+  await gmail.batchModify(ids, add, remove, (done) => {
+    state.busy = `Applying to existing messages… ${done}/${ids.length}`;
+    render();
+  });
+  state.notice =
+    prefix + `Applied to ${ids.length} existing message${plural}.` + (filter.action.forward ? ' Forwarding only affects new mail.' : '');
+}
 
 function confirmDialog(message: string, okLabel: string, danger = true): Promise<boolean> {
   const dialog = $<HTMLDialogElement>('confirm');

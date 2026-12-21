@@ -8,6 +8,8 @@ import { getSettings, type Settings } from './settings';
 
 export const SCOPE_FILTERS = 'https://www.googleapis.com/auth/gmail.settings.basic';
 export const SCOPE_LABELS = 'https://www.googleapis.com/auth/gmail.labels';
+/** Optional, requested only when the user applies a filter to existing messages. */
+export const SCOPE_MODIFY = 'https://www.googleapis.com/auth/gmail.modify';
 const SCOPES = ['openid', 'email', SCOPE_FILTERS, SCOPE_LABELS];
 
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -19,6 +21,8 @@ interface StoredTokens {
   expiresAt: number;
   refreshToken?: string;
   email?: string;
+  /** Scopes granted to this account so far (unknown for tokens stored before v0.4). */
+  scopes?: string[];
 }
 
 
@@ -134,8 +138,11 @@ async function updateAccount(email: string, tokens: StoredTokens | null): Promis
 
 // ---------- public API ----------
 
-/** Runs Google sign-in and stores the account. Returns the (lower-cased) email that signed in. */
-export async function signIn(loginHint?: string): Promise<string> {
+/**
+ * Runs Google sign-in and stores the account. Returns the (lower-cased) email that signed in.
+ * `extraScopes` asks for more than the basics (incremental authorization); missing ones throw.
+ */
+export async function signIn(loginHint?: string, extraScopes: string[] = []): Promise<string> {
   const settings = await requireSettings();
   const redirectUri = redirectUrlFor(settings);
   const verifier = randomString(48);
@@ -147,7 +154,8 @@ export async function signIn(loginHint?: string): Promise<string> {
     client_id: settings.clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: SCOPES.join(' '),
+    scope: [...SCOPES, ...extraScopes].join(' '),
+    include_granted_scopes: 'true',
     code_challenge: challenge,
     code_challenge_method: 'S256',
     state,
@@ -178,6 +186,13 @@ export async function signIn(loginHint?: string): Promise<string> {
         '(filters/settings and labels).',
     );
   }
+  const missingExtra = extraScopes.filter((s) => !granted.includes(s));
+  if (missingExtra.length) {
+    throw new Error(
+      'Google did not grant the extra permission. Sign in again and tick the checkbox for it ' +
+        '(and make sure the scope is added under Data Access in your Google Cloud project).',
+    );
+  }
   const rawEmail = tok.id_token ? (jwtPayload(tok.id_token).email as string | undefined) : undefined;
   if (!rawEmail) throw new Error('Google did not return the account email address.');
   const email = norm(rawEmail);
@@ -187,6 +202,7 @@ export async function signIn(loginHint?: string): Promise<string> {
     expiresAt: Date.now() + Number(tok.expires_in) * 1000,
     refreshToken: tok.refresh_token,
     email,
+    scopes: granted.filter(Boolean),
   });
   return email;
 }
@@ -217,6 +233,7 @@ export async function getAccessToken(account: string, forceRefresh = false): Pro
           accessToken: tok.access_token,
           expiresAt: Date.now() + Number(tok.expires_in) * 1000,
           refreshToken: tok.refresh_token ?? tokens.refreshToken,
+          scopes: tok.scope ? String(tok.scope).split(' ').filter(Boolean) : tokens.scopes,
         });
         return tok.access_token as string;
       } catch (e) {
@@ -232,6 +249,11 @@ export async function getAccessToken(account: string, forceRefresh = false): Pro
     refreshInFlight.set(email, pending);
   }
   return pending;
+}
+
+/** Whether the account has granted the given scope. */
+export async function hasScope(account: string, scope: string): Promise<boolean> {
+  return (await loadAll())[norm(account)]?.scopes?.includes(scope) ?? false;
 }
 
 /** Signed-in Google accounts (lower-cased emails), sorted. */

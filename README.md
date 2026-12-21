@@ -12,6 +12,10 @@ Homepage: <https://digeomel.github.io/gmail-filter-manager/> ·
 - Long `a OR b OR "Some Name"` lists are shown and edited as chips: type and press Enter, paste a
   whole list, double-click a chip to edit it, or switch the field to plain text. Fields that are
   more than a plain list of alternatives stay as text.
+- **Also apply to existing messages** when creating or editing a filter: in the Inbox and/or
+  any labels you pick (or All Mail). You see how many messages match and confirm before anything
+  changes; the filter's label changes (archive, mark read, star, label, category, delete) are
+  applied in one batch. Forwarding only affects new mail, as in Gmail.
 - Right-click one or more messages → **Gmail filters**:
   - **Create filter from message…** pre-fills the sender (or the mailing list, when the message
     has a `List-Id`);
@@ -32,7 +36,10 @@ and calls the Gmail API directly from Thunderbird. There is no server; tokens st
 extension's local storage.
 
 Scopes: `gmail.settings.basic` (filters) and `gmail.labels` (label names / creating labels),
-plus `openid email` to know which account signed in. Tokens are stored per account.
+plus `openid email` to know which account signed in. `gmail.modify` is optional: it is requested
+per account (incremental authorization) only the first time you apply a filter to existing
+messages, and used only to list matching message IDs and change their labels. Tokens and granted
+scopes are stored per account.
 
 Thunderbird permissions: `identity`, `storage`, `menus`, `messagesRead` (sender and List-Id of the
 right-clicked message) and `accountsRead` (which account a message belongs to, and which Gmail
@@ -57,6 +64,8 @@ the redirect URL.
 4. Data Access → Add or remove scopes → "Manually add scopes", paste the full URLs
    `https://www.googleapis.com/auth/gmail.settings.basic` and
    `https://www.googleapis.com/auth/gmail.labels`, add them to the table, tick and save.
+   Optional, for applying filters to existing messages: also add
+   `https://www.googleapis.com/auth/gmail.modify`.
 5. Clients → create a **Desktop app** client → paste ID and secret into the add-on.
 
 At sign-in Google shows "Google hasn't verified this app". That is expected for a personal client:
@@ -106,6 +115,7 @@ src/
   lib/auth.ts         OAuth (PKCE, refresh, revoke), redirect URL helpers
   lib/gmail.ts        Gmail API client bound to one account (filters, labels)
   lib/importFilters.ts  create filters in an account (import, copy between accounts)
+  lib/applyFilter.ts  find existing messages matching a filter (per label) to apply it to
   lib/filterModel.ts  filter ⇄ form mapping, validation, duplicate keys
   lib/filterXml.ts    mailFilters.xml export/import
   lib/describe.ts     human-readable criteria/actions

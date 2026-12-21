@@ -5,6 +5,7 @@ import { emptyForm, filterKey, formFromFilter, formToFilter } from '../src/lib/f
 import { exportXml, propsToImported, type Props } from '../src/lib/filterXml';
 import type { GmailFilter, GmailLabel } from '../src/lib/gmail';
 import { importFilters } from '../src/lib/importFilters';
+import { ALL_MAIL, findMatches, searchQuery } from '../src/lib/applyFilter';
 import { joinOrTerms, normalizeTerm, parseInput, splitOrTerms } from '../src/lib/terms';
 
 const labels: Record<string, string> = { Label_1: 'Receipts', Label_2: 'Lists/News' };
@@ -99,6 +100,23 @@ assert.deepEqual(describeActions(sample.action, (id) => labels[id] ?? id), [
   assert.deepEqual(parseInput('a.com OR "B C"'), ['a.com', '"B C"']);
   assert.deepEqual(parseInput('a.com, b.com\nc.com'), ['a.com', 'b.com', 'c.com']);
   assert.deepEqual(parseInput('Ruben Hassid'), ['"Ruben Hassid"']);
+}
+
+// apply to existing messages: one search per place, merged without duplicates
+{
+  const calls: [string, string | undefined][] = [];
+  const gmail = {
+    listMessageIds: async (q: string, label?: string) => {
+      calls.push([q, label]);
+      return label === 'INBOX' ? ['m1', 'm2'] : label === 'Label_9' ? ['m2', 'm3'] : ['m1', 'm2', 'm3', 'm4'];
+    },
+  };
+  const criteria = { from: 'a.com OR "Some Name"', hasAttachment: true };
+  assert.equal(searchQuery(criteria), 'from:(a.com OR "Some Name") has:attachment');
+  assert.deepEqual(await findMatches(gmail, criteria, ['INBOX', 'Label_9']), ['m1', 'm2', 'm3']);
+  assert.deepEqual(calls.map((c) => c[1]), ['INBOX', 'Label_9']);
+  assert.deepEqual(await findMatches(gmail, criteria, [ALL_MAIL, 'INBOX']), ['m1', 'm2', 'm3', 'm4']);
+  assert.equal(calls[calls.length - 1][1], undefined);
 }
 
 console.log('All logic tests passed.');

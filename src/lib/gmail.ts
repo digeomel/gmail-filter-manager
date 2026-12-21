@@ -97,6 +97,31 @@ export function gmailClient(account: string) {
       return res?.labels ?? [];
     },
 
+    /** IDs of messages matching a Gmail search, optionally only those carrying one label. Needs gmail.modify. */
+    async listMessageIds(q: string, labelId?: string, onPage?: (found: number) => void): Promise<string[]> {
+      const ids: string[] = [];
+      let pageToken: string | undefined;
+      do {
+        const params = new URLSearchParams({ q, maxResults: '500' });
+        if (labelId) params.set('labelIds', labelId);
+        if (pageToken) params.set('pageToken', pageToken);
+        const res = await call<{ messages?: { id: string }[]; nextPageToken?: string }>('GET', `/messages?${params}`);
+        for (const m of res?.messages ?? []) ids.push(m.id);
+        pageToken = res?.nextPageToken;
+        onPage?.(ids.length);
+      } while (pageToken);
+      return ids;
+    },
+
+    /** Adds/removes labels on up to 1000 messages per request. Needs gmail.modify. */
+    async batchModify(ids: string[], addLabelIds: string[], removeLabelIds: string[], onBatch?: (done: number) => void): Promise<void> {
+      for (let i = 0; i < ids.length; i += 1000) {
+        const chunk = ids.slice(i, i + 1000);
+        await call<void>('POST', '/messages/batchModify', { ids: chunk, addLabelIds, removeLabelIds });
+        onBatch?.(i + chunk.length);
+      }
+    },
+
     createLabel(name: string): Promise<GmailLabel> {
       return call<GmailLabel>('POST', '/labels', {
         name,
