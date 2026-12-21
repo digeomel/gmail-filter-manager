@@ -857,11 +857,18 @@ function openEditor(form: FilterForm, original?: GmailFilter, opts: { highlight?
     folderSearch,
     folderList,
     h(
+      'div',
+      { class: 'note', role: 'note' },
+      h('strong', {}, 'Changes may take a few minutes to show. '),
+      'Gmail updates your messages straight away, but Thunderbird only notices when it next checks for mail. ' +
+        'If a folder still looks unchanged, click on it or press Get Messages.',
+    ),
+    h(
       'p',
       { class: 'hint' },
-      'Applies this filter\u2019s label changes (archive, mark read, star, label, category, delete\u2026) to matching messages in the selected places. ' +
-        'Forwarding only affects new mail. You\u2019ll see how many messages match before anything changes. ' +
-        'The first time, Google asks for permission to modify messages.',
+      'This does to existing messages what the filter does to new ones: archive, mark as read, star, label, categorize or delete. ' +
+        'Forwarding only happens for new mail. You\u2019ll see how many messages match before anything changes. ' +
+        'The first time, Google asks for permission to change your messages.',
     ),
   );
   const applySection = h(
@@ -1084,7 +1091,10 @@ async function applyToExisting(gmail: GmailClient, filter: GmailFilter, scope: s
     render();
   });
   state.notice =
-    prefix + `Applied to ${ids.length} existing message${plural}.` + (filter.action.forward ? ' Forwarding only affects new mail.' : '');
+    prefix +
+    `Applied to ${ids.length} existing message${plural}.` +
+    (filter.action.forward ? ' Forwarding only affects new mail.' : '') +
+    ' Thunderbird may take a few minutes to show the changes; click the folder or press Get Messages to see them sooner.';
 }
 
 function confirmDialog(message: string, okLabel: string, danger = true): Promise<boolean> {

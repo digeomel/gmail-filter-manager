@@ -229,3 +229,4 @@ button.pick:disabled { opacity: 0.6; }
   border-radius: 6px;
   padding: 6px 10px;
 }
+.note { background: var(--chip); color: var(--chip-text); border-radius: 8px; padding: 8px 12px; margin: 8px 0 4px; font-size: 13px; }
