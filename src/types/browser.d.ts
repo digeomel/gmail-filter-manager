@@ -82,7 +82,7 @@ declare namespace browser {
       menuItemId: string | number;
       selectedMessages?: { messages: messages.MessageHeader[] };
     }
-    function create(props: { id: string; title: string; contexts: string[] }): void;
+    function create(props: { id: string; title: string; contexts: string[]; parentId?: string }): void;
     function removeAll(): Promise<void>;
     const onClicked: { addListener(cb: (info: OnClickData) => void): void };
   }

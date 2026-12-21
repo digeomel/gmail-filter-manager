@@ -5,6 +5,7 @@ import { emptyForm, filterKey, formFromFilter, formToFilter } from '../src/lib/f
 import { exportXml, propsToImported, type Props } from '../src/lib/filterXml';
 import type { GmailFilter, GmailLabel } from '../src/lib/gmail';
 import { importFilters } from '../src/lib/importFilters';
+import { joinOrTerms, normalizeTerm, parseInput, splitOrTerms } from '../src/lib/terms';
 
 const labels: Record<string, string> = { Label_1: 'Receipts', Label_2: 'Lists/News' };
 const nameOf = (id: string) => labels[id];
@@ -77,6 +78,27 @@ assert.deepEqual(describeActions(sample.action, (id) => labels[id] ?? id), [
   assert.deepEqual(created[0].action.addLabelIds, ['X1', 'L_New/Sub']);
   assert.deepEqual(item.filter.action.addLabelIds, undefined, 'input not mutated');
   assert.equal(r.labels.length, 2);
+}
+
+// OR-list terms
+{
+  const long = 'dzone.com OR quastor@substack.com OR stackoverflow OR "Ruben Hassid" OR "Anton from Manager.dev"';
+  const terms = splitOrTerms(long)!;
+  assert.deepEqual(terms, ['dzone.com', 'quastor@substack.com', 'stackoverflow', '"Ruben Hassid"', '"Anton from Manager.dev"']);
+  assert.equal(joinOrTerms(terms), long);
+  assert.deepEqual(splitOrTerms('(a.com OR b.com)'), ['a.com', 'b.com']);
+  assert.deepEqual(splitOrTerms('{a.com b.com "c d"}'), ['a.com', 'b.com', '"c d"']);
+  assert.deepEqual(splitOrTerms('single@x.com'), ['single@x.com']);
+  assert.deepEqual(splitOrTerms('  '), []);
+  for (const complex of ['a b', 'a OR', 'a AND b', 'a OR -b', '(a OR b) c', 'a OR (b OR c)', '"open', 'list:(x)']) {
+    assert.equal(splitOrTerms(complex), null, complex);
+  }
+  assert.equal(normalizeTerm('  Ruben   Hassid '), '"Ruben Hassid"');
+  assert.equal(normalizeTerm('"x@y.com"'), 'x@y.com');
+  assert.equal(normalizeTerm('OR'), '"OR"');
+  assert.deepEqual(parseInput('a.com OR "B C"'), ['a.com', '"B C"']);
+  assert.deepEqual(parseInput('a.com, b.com\nc.com'), ['a.com', 'b.com', 'c.com']);
+  assert.deepEqual(parseInput('Ruben Hassid'), ['"Ruben Hassid"']);
 }
 
 console.log('All logic tests passed.');

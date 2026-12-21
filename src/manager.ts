@@ -9,7 +9,8 @@ import {
   signIn,
   signOut,
 } from './lib/auth';
-import { describeActions, describeCriteria } from './lib/describe';
+import { criteriaParts, describeActions, describeCriteria } from './lib/describe';
+import { joinOrTerms, parseInput, splitOrTerms, termKey } from './lib/terms';
 import {
   CATEGORIES,
   criteriaKey,
@@ -62,6 +63,151 @@ function openExternal(url: string) {
     e.preventDefault();
     void browser.windows.openDefaultBrowser(url);
   };
+}
+
+// ---------- chips ----------
+
+/** Shows a term list as chips; long lists collapse behind "+N more". */
+function termChips(terms: string[], limit = 12): HTMLElement {
+  const box = h('div', { class: 'chips' });
+  const draw = (all: boolean) => {
+    const shown = all ? terms : terms.slice(0, limit);
+    box.replaceChildren(
+      ...shown.map((t) => h('span', { class: 'chip term' }, t)),
+      ...(terms.length > limit
+        ? [
+            h(
+              'button',
+              { type: 'button', class: 'chip more', onclick: () => draw(!all) },
+              all ? 'Show less' : `+${terms.length - limit} more`,
+            ),
+          ]
+        : []),
+    );
+  };
+  draw(false);
+  return box;
+}
+
+/** Labelled, readable criteria: OR lists as chips, the rest as text. */
+function criteriaView(f: GmailFilter): HTMLElement {
+  const parts = criteriaParts(f.criteria);
+  if (!parts.length) return h('span', { class: 'muted' }, '(no criteria)');
+  return h(
+    'div',
+    { class: 'crit' },
+    parts.map((p) =>
+      h(
+        'div',
+        { class: 'crit-row' },
+        h('span', { class: 'crit-label' }, p.label, p.terms && p.terms.length > 1 && h('span', { class: 'count' }, String(p.terms.length))),
+        p.terms ? termChips(p.terms) : p.text ? h('code', { class: 'criteria' }, p.text) : null,
+      ),
+    ),
+  );
+}
+
+/**
+ * Editable chip list. Enter, comma or Tab adds what was typed; pasting an OR list, or lines,
+ * adds every term; Backspace in the empty box takes the last chip back for editing; double-click edits a chip.
+ */
+function chipInput(
+  initial: string[],
+  onChange: (terms: string[]) => void,
+  opts: { label: string; placeholder?: string; highlight?: Set<string> },
+): HTMLElement {
+  const terms = [...initial];
+  const input = h('input', {
+    type: 'text',
+    class: 'chip-entry',
+    placeholder: terms.length ? 'Add…' : (opts.placeholder ?? ''),
+    spellcheck: false,
+    'aria-label': `Add to ${opts.label}`,
+  });
+  const list = h('div', { class: 'chip-list' });
+  const box = h('div', {
+    class: 'chip-input',
+    onclick: (e: Event) => {
+      if (e.target === box || e.target === list) input.focus();
+    },
+  }, list);
+
+  const render = () => {
+    list.replaceChildren(
+      ...terms.map((t, i) =>
+        h(
+          'span',
+          {
+            class: 'chip term' + (opts.highlight?.has(termKey(t)) ? ' new' : ''),
+            title: 'Double-click to edit',
+            ondblclick: () => {
+              terms.splice(i, 1);
+              changed();
+              input.value = t;
+              input.focus();
+            },
+          },
+          t,
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'chip-remove',
+              'aria-label': `Remove ${t}`,
+              onclick: (e: Event) => {
+                e.stopPropagation();
+                terms.splice(i, 1);
+                changed();
+                input.focus();
+              },
+            },
+            '\u00d7',
+          ),
+        ),
+      ),
+      input,
+    );
+    input.placeholder = terms.length ? 'Add…' : (opts.placeholder ?? '');
+  };
+  const changed = () => {
+    render();
+    onChange([...terms]);
+  };
+  const commit = (raw: string): boolean => {
+    const added = parseInput(raw).filter((t, i, all) =>
+      !terms.some((x) => termKey(x) === termKey(t)) && all.findIndex((y) => termKey(y) === termKey(t)) === i,
+    );
+    input.value = '';
+    if (!added.length) return false;
+    terms.push(...added);
+    changed();
+    input.focus();
+    return true;
+  };
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',' || (e.key === 'Tab' && input.value.trim())) {
+      e.preventDefault(); // Enter must not submit the editor
+      commit(input.value);
+    } else if (e.key === 'Backspace' && !input.value && terms.length) {
+      e.preventDefault();
+      input.value = terms.pop()!;
+      changed();
+      input.focus();
+    }
+  });
+  input.addEventListener('paste', (e) => {
+    const text = e.clipboardData?.getData('text') ?? '';
+    if (!/\bOR\b|[,;\n]/.test(text)) return; // a single term: let it paste normally
+    e.preventDefault();
+    commit(input.value + ' ' + text);
+  });
+  input.addEventListener('blur', () => {
+    if (input.value.trim()) commit(input.value);
+  });
+
+  render();
+  return box;
 }
 
 // ---------- state ----------
@@ -442,14 +588,14 @@ function listView(): HTMLElement {
     countEl.textContent = q ? `${rows.length} of ${state.filters.length} filters` : `${state.filters.length} filters`;
     listEl.replaceChildren(
       ...(rows.length
-        ? rows.map(({ f, crit, acts }) =>
+        ? rows.map(({ f, acts }) =>
             h(
               'article',
               { class: 'filter' },
               h(
                 'div',
                 { class: 'filter-main' },
-                h('code', { class: 'criteria' }, crit || '(no criteria)'),
+                criteriaView(f),
                 h('div', { class: 'chips' }, acts.map((a) => h('span', { class: 'chip' }, a))),
                 (criteriaCounts.get(criteriaKey(f)) ?? 0) > 1 &&
                   h('span', { class: 'warn' }, 'Another filter uses exactly the same criteria'),
@@ -484,7 +630,7 @@ function listView(): HTMLElement {
 
 // ---------- editor ----------
 
-function openEditor(form: FilterForm, original?: GmailFilter): void {
+function openEditor(form: FilterForm, original?: GmailFilter, opts: { highlight?: string[] } = {}): void {
   const dialog = $<HTMLDialogElement>('editor');
   const gmail = client();
   const errorsEl = h('div', { class: 'banner error', hidden: true });
@@ -512,6 +658,69 @@ function openEditor(form: FilterForm, original?: GmailFilter): void {
         },
       }),
     );
+  const highlight = new Set((opts.highlight ?? []).map(termKey));
+
+  /** A criteria field shown as chips while it is a plain OR list, else as text (switchable). */
+  const termField = (key: StrKey, label: string, placeholder = '') => {
+    const box = h('div', { class: 'field' });
+    let asText = splitOrTerms(form[key]) === null;
+    const draw = () => {
+      const terms = splitOrTerms(form[key]);
+      if (terms === null) asText = true;
+      const count = h('span', { class: 'count', hidden: true });
+      const setCount = (n: number) => {
+        count.textContent = String(n);
+        count.hidden = n < 2;
+      };
+      const toggle = h(
+        'button',
+        {
+          type: 'button',
+          class: 'link',
+          onclick: () => {
+            asText = !asText;
+            draw();
+          },
+        },
+        asText ? 'Show as chips' : 'Edit as text',
+      );
+      const canChips = () => splitOrTerms(form[key]) !== null;
+      toggle.disabled = asText && !canChips();
+      toggle.title = toggle.disabled ? 'Only a plain list of alternatives (a OR b OR …) can be shown as chips' : '';
+
+      let control: HTMLElement;
+      if (asText) {
+        control = h('input', {
+          type: 'text',
+          value: form[key],
+          placeholder,
+          spellcheck: false,
+          'aria-label': label,
+          oninput: (e: Event) => {
+            (form as any)[key] = (e.target as HTMLInputElement).value;
+            toggle.disabled = !canChips();
+            toggle.title = toggle.disabled ? 'Only a plain list of alternatives (a OR b OR …) can be shown as chips' : '';
+            updatePreview();
+          },
+        });
+      } else {
+        setCount(terms!.length);
+        control = chipInput(
+          terms!,
+          (t) => {
+            (form as any)[key] = joinOrTerms(t);
+            setCount(t.length);
+            updatePreview();
+          },
+          { label, placeholder, highlight },
+        );
+      }
+      box.replaceChildren(h('div', { class: 'field-head' }, h('span', {}, label, count), toggle), control);
+    };
+    draw();
+    return box;
+  };
+
   const check = (key: BoolKey, label: string) =>
     h(
       'label',
@@ -629,11 +838,11 @@ function openEditor(form: FilterForm, original?: GmailFilter): void {
         h(
           'div',
           { class: 'grid' },
-          text('from', 'From', 'alice@example.com OR *@example.org'),
-          text('to', 'To'),
-          text('subject', 'Subject'),
-          text('query', 'Has the words', 'list:(news.example.com) OR "invoice"'),
-          text('negatedQuery', 'Doesn\u2019t have'),
+          termField('from', 'From', 'Type an address, domain or "Name", then Enter'),
+          termField('to', 'To'),
+          termField('subject', 'Subject'),
+          termField('query', 'Has the words', 'list:(news.example.com) OR "invoice"'),
+          termField('negatedQuery', 'Doesn\u2019t have'),
           h(
             'div',
             { class: 'field' },
@@ -843,6 +1052,110 @@ function copyFilterDialog(f: GmailFilter): void {
   dialog.showModal();
 }
 
+/** Lets the user pick a filter whose "From" list gets the given terms, then opens it for review. */
+function addToFilterDialog(terms: string[]): void {
+  const dialog = $<HTMLDialogElement>('picker');
+  const termKeys = terms.map(termKey);
+  const domains = termKeys.map((t) => t.split('@').pop()!).filter((d) => d.includes('.'));
+  const candidates = state.filters
+    .map((f) => ({ f, from: splitOrTerms(f.criteria?.from ?? '') ?? [] }))
+    .filter((c) => c.from.length > 0)
+    .map((c) => {
+      const keys = c.from.map(termKey);
+      const related = keys.some((k) => domains.some((d) => k === d || k.endsWith('@' + d) || k.endsWith('.' + d)));
+      return { ...c, keys, related, has: termKeys.every((k) => keys.includes(k)) };
+    })
+    .sort((a, b) => Number(b.related) - Number(a.related) || b.from.length - a.from.length);
+
+  const openFor = (f: GmailFilter, from: string[], keys: string[]) => {
+    dialog.close();
+    const form = formFromFilter(f);
+    form.from = joinOrTerms([...from, ...terms.filter((t) => !keys.includes(termKey(t)))]);
+    openEditor(form, f, { highlight: terms });
+  };
+
+  const listEl = h('div', { class: 'pick-list' });
+  const fill = (q: string) => {
+    const query = q.trim().toLowerCase();
+    const rows = candidates.filter(
+      ({ f }) =>
+        !query ||
+        (describeCriteria(f.criteria) + ' ' + describeActions(f.action, labelName).join(' ')).toLowerCase().includes(query),
+    );
+    listEl.replaceChildren(
+      ...(rows.length
+        ? rows.map(({ f, from, keys, related, has }) =>
+            h(
+              'button',
+              { type: 'button', class: 'pick', disabled: has, onclick: () => openFor(f, from, keys) },
+              h(
+                'span',
+                { class: 'pick-head' },
+                h('span', { class: 'pick-title' }, describeActions(f.action, labelName).join(' · ') || '(no actions)'),
+                has
+                  ? h('span', { class: 'badge' }, 'Already included')
+                  : related && h('span', { class: 'badge accent' }, 'Same domain'),
+              ),
+              h(
+                'span',
+                { class: 'pick-terms' },
+                `${from.length} sender${from.length === 1 ? '' : 's'}: `,
+                from.slice(0, 6).join(', '),
+                from.length > 6 ? ` +${from.length - 6} more` : '',
+              ),
+            ),
+          )
+        : [
+            h(
+              'p',
+              { class: 'empty' },
+              candidates.length ? 'No filter matches your search.' : 'None of your filters has a "From" list yet.',
+            ),
+          ]),
+    );
+  };
+  fill('');
+
+  dialog.replaceChildren(
+    h(
+      'form',
+      { method: 'dialog', class: 'form' },
+      h('h2', {}, 'Add to a filter'),
+      h('div', { class: 'chips' }, terms.map((t) => h('span', { class: 'chip term new' }, t))),
+      h(
+        'p',
+        { class: 'hint' },
+        `Choose the filter whose \u201cFrom\u201d list should include ${terms.length === 1 ? 'this' : 'these'}. ` +
+          'It opens in the editor so you can check it before saving.',
+      ),
+      h('input', {
+        type: 'search',
+        placeholder: 'Search by label, action or sender…',
+        'aria-label': 'Search filters',
+        oninput: (e: Event) => fill((e.target as HTMLInputElement).value),
+      }),
+      listEl,
+      h(
+        'div',
+        { class: 'actions' },
+        h(
+          'button',
+          {
+            type: 'button',
+            onclick: () => {
+              dialog.close();
+              openEditor({ ...emptyForm(), from: joinOrTerms(terms) }, undefined, { highlight: terms });
+            },
+          },
+          'New filter instead',
+        ),
+        h('button', { value: 'cancel' }, 'Cancel'),
+      ),
+    ),
+  );
+  dialog.showModal();
+}
+
 async function consumePrefill(): Promise<void> {
   const prefill = (await browser.storage.local.get(PREFILL_KEY))[PREFILL_KEY] as Prefill | undefined;
   if (!prefill?.form) return;
@@ -872,7 +1185,8 @@ async function applyPrefill(): Promise<void> {
   } else {
     return; // keep it until an account is connected
   }
-  openEditor({ ...emptyForm(), ...prefill.form });
+  if (prefill.append) addToFilterDialog(prefill.append.terms);
+  else openEditor({ ...emptyForm(), ...prefill.form });
 }
 
 async function focusSelf(): Promise<void> {

@@ -9,8 +9,15 @@ Homepage: <https://digeomel.github.io/gmail-filter-manager/> ·
 [Privacy policy](PRIVACY.md)
 
 - Toolbar button **Gmail Filters** opens the manager in a tab.
-- Right-click a message → **Create Gmail filter from message…** pre-fills the sender
-  (or the mailing list, when the message has a `List-Id`).
+- Long `a OR b OR "Some Name"` lists are shown and edited as chips: type and press Enter, paste a
+  whole list, double-click a chip to edit it, or switch the field to plain text. Fields that are
+  more than a plain list of alternatives stay as text.
+- Right-click one or more messages → **Gmail filters**:
+  - **Create filter from message…** pre-fills the sender (or the mailing list, when the message
+    has a `List-Id`);
+  - **Add sender address to a filter…** / **Add sender name to a filter…** pick an existing filter
+    with a "From" list (filters sharing the sender's domain first) and add the sender(s) to it,
+    for review before saving.
 - Flags filters that share identical criteria; skips exact duplicates on import.
 - Multiple Google accounts: connect each once, switch with the account picker. Gmail addresses
   configured in Thunderbird are offered as one-click sign-ins, the message context menu uses the
@@ -102,6 +109,7 @@ src/
   lib/filterModel.ts  filter ⇄ form mapping, validation, duplicate keys
   lib/filterXml.ts    mailFilters.xml export/import
   lib/describe.ts     human-readable criteria/actions
+  lib/terms.ts        OR lists ⇄ chip terms
   types/browser.d.ts  minimal typings for the MailExtension APIs used
 static/               manifest.json, manager.html, manager.css, icons
 tests/                logic tests (run in Node)
