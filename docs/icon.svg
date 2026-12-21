@@ -2,13 +2,12 @@
   <title>Gmail Filter Manager</title>
   <defs>
     <g id="envelope">
-      <rect x="-16" y="-11" width="32" height="22" rx="3" fill="#fff"/>
-      <path d="M-15 -9.5 0 1.5 15 -9.5" fill="none" stroke="#243163" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+      <rect x="-16" y="-11" width="32" height="22" rx="3" stroke="#243163" stroke-width="2.6"/>
+      <path d="M-13.5 -8 0 2 13.5 -8" fill="none" stroke="#243163" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
     </g>
   </defs>
-  <rect width="64" height="64" rx="14" fill="#243163"/>
-  <use href="#envelope" transform="translate(22 14) rotate(-20) scale(.72)" opacity=".45"/>
-  <use href="#envelope" transform="translate(37 20) rotate(12) scale(.82)"/>
-  <path d="M10 31h44L38 43v5.5a2 2 0 0 1-1.1 1.8l-5 2.5A1.4 1.4 0 0 1 30 51.5V43z" fill="#FF6B4A"/>
-  <circle cx="34" cy="56.5" r="2.6" fill="#fff"/>
+  <use href="#envelope" transform="translate(18 14) rotate(-18) scale(.78)" fill="#C9D0EC"/>
+  <use href="#envelope" transform="translate(39 18.5) rotate(10)" fill="#fff"/>
+  <path d="M7 34h50L40.5 46.5v6a2 2 0 0 1-1.1 1.8l-5.4 2.7A1.4 1.4 0 0 1 32 55.7v-9.2z" fill="#FF6B4A"/>
+  <circle cx="36.5" cy="61" r="2.6" fill="#FF6B4A"/>
 </svg>
